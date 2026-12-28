@@ -1,0 +1,20 @@
+requests>=2.33.0
+pystray>=0.19.5
+fasttext-predict>=0.9.2.4
+cld3-py>=3.1.0
+# The program window: the page in app/webui, shown by Windows' own WebView2 component. pywebview is pinned because
+# app/webwindow.py relies on how this version chooses its renderer and builds its file dialogs.
+pywebview==6.2.1; sys_platform == "win32"
+pythonnet>=3.0.5; sys_platform == "win32"
+pillow>=13.0.0
+comtypes>=1.4.8
+anthropic>=2.0
+# Optional: reading speaker names from the chat line with Windows' own text recognition (off by default).
+# Without these the app works the same; that one switch says it is not available.
+winrt-runtime>=4.2.1; sys_platform == "win32" and python_version >= "3.11"
+winrt-Windows.Media.Ocr>=4!10.0; sys_platform == "win32" and python_version >= "3.11"
+winrt-Windows.Graphics.Imaging>=4!10.0; sys_platform == "win32" and python_version >= "3.11"
+winrt-Windows.Storage.Streams>=4!10.0; sys_platform == "win32" and python_version >= "3.11"
+winrt-Windows.Foundation>=4!10.0; sys_platform == "win32" and python_version >= "3.11"
+winrt-Windows.Foundation.Collections>=4!10.0; sys_platform == "win32" and python_version >= "3.11"
+winrt-Windows.Globalization>=4!10.0; sys_platform == "win32" and python_version >= "3.11"
