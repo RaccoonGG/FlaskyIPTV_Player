@@ -489,7 +489,16 @@ class StreamBroadcaster:
                                            or 'youtube' in self.channel_url):
             info['hint'] = ('YouTube refused the segments - if this keeps happening, '
                             'update yt-dlp (pip install -U yt-dlp)')
+        elif (reason == 'ffmpeg_exit' and self.bytes_total == 0 and info['up_secs'] < 20
+              and re.search(r'Invalid data found when processing input|Error opening input',
+                            ' '.join(tail))):
+            # ffmpeg could not even open the source.  Typical cause with YouTube live: an
+            # out-of-date ffmpeg (cannot read the newer HLS) or an out-of-date yt-dlp.
+            ff = _ffmpeg_info()
+            info['hint'] = (f"ffmpeg {ff['raw']} could not open this stream at all - "
+                            f"{'it is old; ' if ff.get('old') else ''}{_UPDATE_BOTH}")
         info['text'] = self._describe(info, tail)
+        info['rc_text'] = _fmt_rc(info['rc'])
         return info
 
     @staticmethod
@@ -499,11 +508,11 @@ class StreamBroadcaster:
         if info['reason'] == 'no_data_timeout':
             what = (f"no data for {info['silent_secs']:.0f}s after {up} up - ffmpeg "
                     + ('still running (silent socket / stalled upstream)' if info['alive']
-                       else f"already exited (rc={info['rc']})"))
+                       else f"already exited (rc={_fmt_rc(info['rc'])})"))
         elif info.get('killed'):
             what = f"ffmpeg ended by multiview after {up}: {info['killed']}"
         else:
-            what = f"ffmpeg exited (rc={info['rc']}) after {up}"
+            what = f"ffmpeg exited (rc={_fmt_rc(info['rc'])}) after {up}"
         if info['http'] and not info.get('killed'):
             what += f", upstream HTTP {info['http']}"
         # most informative stderr line: the newest error-looking one, else the newest
@@ -515,7 +524,7 @@ class StreamBroadcaster:
             what += f" ({info['expiry']})"
         if info.get('hint'):
             what += f" | {info['hint']}"
-        return what[:420]
+        return what[:600]
 
     def note_client_timeout(self, secs: float) -> None:
         """
@@ -563,6 +572,12 @@ class StreamBroadcaster:
             try:
                 _mv_state.log(f'[MV] \u26a0 Stream ended unexpectedly  key={self.stream_key[:20]}'
                               f'  {info["text"]}')
+                if self.bytes_total == 0:
+                    # never produced a single byte: the stderr lines ARE the diagnosis
+                    with self._stderr_lock:
+                        lines = list(self.stderr_tail)[-4:]
+                    for ln in lines:
+                        _mv_state.log(f'[MV] ffmpeg: {ln[:170]}')
             except Exception:
                 pass
 
@@ -836,6 +851,89 @@ class _YtdlpLog:
             bucket.append(text)
 
 
+_FFMPEG_UPDATE_HOWTO = ('Windows: winget upgrade Gyan.FFmpeg, or a current build from gyan.dev | '
+                        'Termux: pkg upgrade ffmpeg | Linux/macOS: your package manager')
+_UPDATE_BOTH = (f'update yt-dlp ({_YTDLP_INSTALL_CMD}) and ffmpeg ({_FFMPEG_UPDATE_HOWTO}), '
+                f'then try again')
+
+_ffmpeg_info_cache: Dict[str, dict] = {}
+
+
+def _parse_ffmpeg_version(line: str, today: Optional[datetime.date] = None) -> dict:
+    """
+    First line of `ffmpeg -version` -> {'raw', 'major', 'built', 'old'}.
+    Handles release builds (6.1.1-3ubuntu5, n7.1), date builds (2024-10-13-git-...-full_build-
+    www.gyan.dev) and git builds (N-117770-g...), where only what is known is filled in.
+    'old' is a heuristic: a release older than 6.0, or a dated build over ~18 months old.
+    (Very old ffmpeg builds cannot open the fragmented-MP4 HLS that YouTube live now uses and
+    fail at input open with "Invalid data found when processing input".)
+    """
+    m = re.search(r'ffmpeg version\s+(\S+)', line or '')
+    raw = m.group(1) if m else ''
+    major, built = None, None
+    d = re.match(r'^(\d{4})-(\d{2})-(\d{2})', raw)
+    if d:
+        try:
+            built = datetime.date(int(d.group(1)), int(d.group(2)), int(d.group(3)))
+        except ValueError:
+            built = None
+    else:
+        v = re.match(r'^[nN]?(\d+)(?:\.\d+)?', raw)
+        if v:
+            major = int(v.group(1))
+    today = today or datetime.date.today()
+    old = bool((major is not None and major < 6)
+               or (built is not None and (today - built).days > 548))
+    return {'raw': raw or '?', 'major': major, 'built': built, 'old': old}
+
+
+def _ffmpeg_info(path: Optional[str] = None) -> dict:
+    """Version info of the ffmpeg multiview uses (cached per path; never raises)."""
+    try:
+        path = path or _get_ffmpeg()
+    except Exception:
+        path = shutil.which('ffmpeg') or 'ffmpeg'
+    if path in _ffmpeg_info_cache:
+        return _ffmpeg_info_cache[path]
+    try:
+        out = subprocess.run([path, '-version'], capture_output=True, text=True, timeout=5,
+                             creationflags=_NO_WINDOW)
+        info = _parse_ffmpeg_version((out.stdout or '').split('\n', 1)[0])
+    except Exception:
+        info = {'raw': '?', 'major': None, 'built': None, 'old': False}
+    _ffmpeg_info_cache[path] = info
+    return info
+
+
+def _ffmpeg_advice(info: Optional[dict]) -> str:
+    if not info or not info.get('old'):
+        return ''
+    return f"ffmpeg {info['raw']} is old - update it ({_FFMPEG_UPDATE_HOWTO})"
+
+
+def _fferrtag(a: int, b: str, c: str, d: str) -> int:
+    return -(a | ord(b) << 8 | ord(c) << 16 | ord(d) << 24)
+
+
+_AVERRORS = {
+    -(ord('I') | ord('N') << 8 | ord('D') << 16 | ord('A') << 24): 'invalid data',
+    _fferrtag(0xF8, '4', '0', '0'): 'HTTP 400', _fferrtag(0xF8, '4', '0', '1'): 'HTTP 401',
+    _fferrtag(0xF8, '4', '0', '3'): 'HTTP 403', _fferrtag(0xF8, '4', '0', '4'): 'HTTP 404',
+    _fferrtag(0xF8, '4', 'X', 'X'): 'HTTP 4xx', _fferrtag(0xF8, '5', 'X', 'X'): 'HTTP 5xx',
+}
+
+
+def _fmt_rc(rc) -> str:
+    """ffmpeg's exit code in plain words.  On Windows a negative AVERROR arrives as an unsigned
+    32-bit number (3199971767 = AVERROR_INVALIDDATA), which tells nobody anything."""
+    if rc is None:
+        return '?'
+    if isinstance(rc, int) and rc > 0x7FFFFFFF:
+        rc -= 1 << 32
+    name = _AVERRORS.get(rc)
+    return f'{rc} ({name})' if name else str(rc)
+
+
 def _ytdlp_age_days(version: str, today: Optional[datetime.date] = None) -> Optional[int]:
     """yt-dlp versions are dates (2026.03.17).  None if the string isn't one."""
     m = re.match(r'^(\d{4})\.(\d{1,2})\.(\d{1,2})', version or '')
@@ -848,22 +946,53 @@ def _ytdlp_age_days(version: str, today: Optional[datetime.date] = None) -> Opti
     return ((today or datetime.date.today()) - released).days
 
 
+def _find_deno() -> tuple:
+    """
+    (path, on_path).  `pip install "yt-dlp[deno]"` puts the Deno executable into Python's scripts
+    folder, which is often NOT on PATH — and yt-dlp only looks for "deno" by name.  So look on PATH
+    first, then where the pip package keeps it; the caller hands yt-dlp the explicit path.
+    """
+    p = shutil.which('deno')
+    if p:
+        return p, True
+    try:
+        import deno as _deno_pkg                                  # the PyPI 'deno' package
+        path = _deno_pkg.find_deno_bin()
+        if path and os.path.isfile(path):
+            return path, False
+    except Exception:
+        pass
+    return None, False
+
+
 def _ytdlp_environment(yt_dlp_module=None) -> dict:
     """What the installed yt-dlp has to work with on this machine."""
     ver = getattr(getattr(yt_dlp_module, 'version', None), '__version__', '?') if yt_dlp_module else '?'
+    deno_path, deno_on_path = _find_deno()
     return {
         'version':  ver,
         'age_days': _ytdlp_age_days(ver),
         # yt-dlp enables only Deno by default; the others are listed so advice can say so
-        'js_runtimes': [n for n in ('deno', 'node', 'bun', 'quickjs') if shutil.which(n)],
+        'js_runtimes': (['deno'] if deno_path else []) + [n for n in ('node', 'bun', 'quickjs') if shutil.which(n)],
+        'deno_path': deno_path,
+        'deno_on_path': deno_on_path,
         'ejs':      importlib.util.find_spec('yt_dlp_ejs') is not None,
+        'ffmpeg':   _ffmpeg_info(),
     }
 
 
 def _ytdlp_env_line(env: dict) -> str:
     rt = ', '.join(env['js_runtimes']) or 'none'
+    if env.get('deno_path') and not env.get('deno_on_path', True):
+        rt = rt.replace('deno', 'deno (found in the Python scripts folder, passed to yt-dlp by path)', 1)
+        label = 'JS runtime'
+    else:
+        label = 'JS runtime on PATH'
     age = f", {env['age_days']} days old" if env.get('age_days') is not None else ''
-    return f"yt-dlp {env['version']}{age} | JS runtime on PATH: {rt} | yt-dlp-ejs: {'yes' if env['ejs'] else 'MISSING'}"
+    ff = env.get('ffmpeg')
+    ffs = f" | ffmpeg {ff['raw']}" if ff else ''
+    return (f"yt-dlp {env['version']}{age} | {label}: {rt} | "
+            f"yt-dlp-ejs: {'yes' if env['ejs'] else 'MISSING'}{ffs}")
 
 
 def _ytdlp_advice(env: dict) -> str:
@@ -879,7 +1008,8 @@ def _ytdlp_advice(env: dict) -> str:
         problems.append('yt-dlp-ejs (YouTube challenge solver) is not installed')
     age = env.get('age_days')
     old = age is not None and age > 60
-    if not problems and not old:
+    ff_advice = _ffmpeg_advice(env.get('ffmpeg'))
+    if not problems and not old and not ff_advice:
         return ''
     out = []
     if problems:
@@ -887,6 +1017,8 @@ def _ytdlp_advice(env: dict) -> str:
                    + f' - yt-dlp then skips the streams it cannot solve. Fix: {_YTDLP_INSTALL_CMD}  (then restart)')
     if old:
         out.append(f'yt-dlp is {age} days old - YouTube changes constantly, keep it updated')
+    if ff_advice:
+        out.append(ff_advice)
     return '. '.join(out)
 
 
@@ -1556,6 +1688,10 @@ def register_multiview_routes(app, state=None) -> None:
                 }
                 ydl_opts['logger'] = ylog      # keep yt-dlp's own warnings (they say WHY)
                 ytenv = _ytdlp_environment(yt_dlp)
+                if ytenv.get('deno_path') and not ytenv.get('deno_on_path', True):
+                    # Deno is installed (pip package) but its folder is not on PATH, so yt-dlp
+                    # cannot find it by name — pass the path.  Still Deno-only, like the default.
+                    ydl_opts['js_runtimes'] = {'deno': {'path': ytenv['deno_path']}}
                 try:
                     with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                         info = ydl.extract_info(raw_url, download=False)
@@ -3400,6 +3536,7 @@ async function _mvDecide(wid, cEl, sess, kind, detail){
          + (info && info.text ? '  [server: ' + info.text + ']' : ''), 'w');
 
   // Upstream refused in a way retrying cannot fix.
+  if(info && info.hint) cEl._mvLastHint = info.hint;       // shown if we end up giving up
   const http = info && info.http;
   if(http && _mvTerminalHttp(wid, http)){ _mvGiveUp(wid, cEl, name, _mvHttpMessage(http)); return; }
 
@@ -3455,6 +3592,8 @@ async function _mvDecide(wid, cEl, sess, kind, detail){
 }
 
 function _mvGiveUp(wid, cEl, name, why){
+  why = why || cEl._mvLastHint || '';
+  cEl._mvLastHint       = '';
   cEl._mvRetries        = 0;
   cEl._mvSoft           = 0;
   cEl._mvForceTranscode = false;
@@ -3684,6 +3823,7 @@ async function _mvPlayChannel(wid, channel, cEl){
     cEl._mvRetries        = 0;
     cEl._mvSoft           = 0;
     cEl._mvForceTranscode = false;
+    cEl._mvLastHint       = '';
     cEl._mvLastChannelRef = null;
     // User-initiated: invalidate any pending retry timer / in-flight re-resolve.
     cEl._mvGen = (cEl._mvGen || 0) + 1;
