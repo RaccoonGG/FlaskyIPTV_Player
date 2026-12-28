@@ -1,9 +1,0 @@
-# Voice runtime dependencies. tools/build_voice_engine.py packages them into a ZIP
-# that is embedded inside the EXE; the ZIP is not published as a separate download.
-# PyAV ('av') is NOT included: faster-whisper only uses it to read files and the app replaces it
-# with an empty module (see app/voice/engine.py: _stub_av). That is why faster-whisper is installed without dependencies.
-ctranslate2==4.9.1
-onnxruntime==1.32.0
-tokenizers==0.23.3
-huggingface-hub==2.4.0
-numpy==2.3.2
