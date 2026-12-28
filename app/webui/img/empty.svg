@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 160" width="240" height="160" role="img" aria-label="">
+  <defs>
+    <linearGradient id="e-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7e19a"/><stop offset=".5" stop-color="#e4c87c"/><stop offset="1" stop-color="#a97f2f"/></linearGradient>
+    <linearGradient id="e-red" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff6f6a"/><stop offset=".5" stop-color="#c71f3b"/><stop offset="1" stop-color="#6e1022"/></linearGradient>
+    <linearGradient id="e-glass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset="1" stop-color="#fff" stop-opacity=".03"/></linearGradient>
+    <linearGradient id="e-glassred" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e0394f" stop-opacity=".34"/><stop offset="1" stop-color="#7a1426" stop-opacity=".18"/></linearGradient>
+    <radialGradient id="e-halo" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#c71f3b" stop-opacity=".26"/><stop offset="1" stop-color="#c71f3b" stop-opacity="0"/></radialGradient>
+  </defs>
+  <ellipse cx="120" cy="82" rx="112" ry="64" fill="url(#e-halo)"/>
+  <path d="M52 40a14 14 0 0 1 14-14h66a14 14 0 0 1 14 14v34a14 14 0 0 1-14 14H80L62 106V88h-4a6 6 0 0 1-6-6z" fill="url(#e-glass)" stroke="url(#e-gold)" stroke-width="1.6"/>
+  <rect x="68" y="42" width="52" height="6" rx="3" fill="url(#e-gold)" opacity=".85"/>
+  <rect x="68" y="56" width="34" height="6" rx="3" fill="url(#e-gold)" opacity=".5"/>
+  <path d="M112 78a12 12 0 0 1 12-12h50a12 12 0 0 1 12 12v30a12 12 0 0 1-12 12h-6v16l-18-16h-26a12 12 0 0 1-12-12z" fill="url(#e-glassred)" stroke="url(#e-red)" stroke-width="1.6"/>
+  <rect x="128" y="82" width="44" height="6" rx="3" fill="#f7e19a" opacity=".55"/>
+  <rect x="128" y="96" width="28" height="6" rx="3" fill="#f7e19a" opacity=".32"/>
+  <path d="M104 30l-6 18 8 10-10 14" fill="none" stroke="#e0394f" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity=".6"/>
+  <circle cx="196" cy="36" r="2.6" fill="#f7e19a" opacity=".9"/><circle cx="40" cy="118" r="2" fill="#f7e19a" opacity=".6"/><circle cx="210" cy="64" r="1.5" fill="#ff8a7a" opacity=".6"/>
+</svg>
